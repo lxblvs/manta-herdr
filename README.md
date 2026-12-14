@@ -12,6 +12,12 @@ It is upstream pinned at a release tag, plus `patches/eink.patch`:
 - **No motion.** Reduced motion is forced on; page fades are cut to zero.
 - **No smooth text.** Streaming text shows in whole lumps by default (Settings
   can still turn it on), which means fewer partial e-ink refreshes.
+- **Home by space, not by status.** Agents are listed under the herdr space
+  (workspace) they run in. A space with an agent waiting goes first, then
+  working, to review, idle; empty spaces last. Each space header has a `+`
+  that opens a new tab in that space and starts Claude Code, Codex, omp, pi
+  or a shell in it. (The top `+` still starts a chat session, which herdr-host
+  puts in a new space of its own.) Spaces fold for the app run only.
 - **Fix a machine from home.** When a machine will not connect, tapping its
   strip on home opens Machines, and its ⋯ offers Edit, Disable and Remove
   there and then. The Machines chip gets a chevron so it reads as a button.

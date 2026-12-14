@@ -260,19 +260,254 @@ index b37c3d1..7c67790 100644
    );
  
    /// Ink: cool near-black with a surface ladder.
+diff --git a/app/lib/ui/features/agents/agents_grouping.dart b/app/lib/ui/features/agents/agents_grouping.dart
+index c4a09db..ac048de 100644
+--- a/app/lib/ui/features/agents/agents_grouping.dart
++++ b/app/lib/ui/features/agents/agents_grouping.dart
+@@ -821,3 +821,163 @@ LinkState worstLinkState(Iterable<LinkState> states) {
+   ];
+   return states.reduce((a, b) => order.indexOf(b) < order.indexOf(a) ? b : a);
+ }
++
++// ---------------------------------------------------------------------------
++// e-ink fork: the board by space.
++//
++// Home lists agents under the herdr space (workspace) they run in, not under
++// their status: on the Manta the person thinks in projects, one space each.
++// The status layout ([boardLayout]) still drives the counts, the triage walk
++// and the switcher; this only regroups what it lists. A space with an agent
++// waiting goes first, then working, to review, idle ([boardOrder]); inside a
++// space the rows keep the status layout's order, so what waits leads it.
++// Spaces with no agents are listed last (a live machine's only), so a session
++// can be started in any of them from its header's `+`.
++// ---------------------------------------------------------------------------
++
++/// One space of the board: its machine, its workspace (null for agent
++/// sessions whose space is not known yet) and its rows.
++@immutable
++class SpaceSection {
++  const SpaceSection({required this.machine, required this.workspace, required this.items});
++
++  final MachineConnection machine;
++  final Workspace? workspace;
++  final List<BoardItem> items;
++
++  String get key => 'space/${machine.profile.id}/${workspace?.id ?? '-'}';
++
++  /// The space's name: herdr's label, else its number.
++  String get label {
++    final w = workspace;
++    if (w == null) return 'Sessions';
++    final name = w.label.trim();
++    return name.isNotEmpty ? name : 'Space ${w.number}';
++  }
++
++  /// The most urgent status in the space ([boardOrder]); null when empty.
++  AgentStatus? get urgency => items.isEmpty ? null : statusOfItem(items.first);
++}
++
++String? _paneWorkspace(MachineConnection m, String paneId) {
++  for (final p in m.snapshot.panes) {
++    if (p.id == paneId) return p.workspaceId;
++  }
++  return null;
++}
++
++/// The space an item runs in: a pane's own; a session's is the space of its
++/// terminal view on the desk (the keeper's pane), else the checkout its
++/// folder is in.
++String? spaceOfItem(BoardItem item) => switch (item) {
++  PaneItem(:final row) => _paneWorkspace(row.machine, row.paneId),
++  SessionItem(:final session) => () {
++    final m = session.machine;
++    for (final MapEntry(key: paneId, value: key) in m.keeperPanes.entries) {
++      if (key == session.key) return _paneWorkspace(m, paneId);
++    }
++    return m.places.of(session.cwd)?.workspaceId;
++  }(),
++};
++
++/// [layout]'s rows by space ([SpaceSection]), most urgent space first, then
++/// [machines]' order and herdr's order of spaces.
++List<SpaceSection> spaceLayout(BoardLayout layout, List<MachineConnection> machines) {
++  final buckets = <String, ({MachineConnection machine, String? workspaceId, List<BoardItem> items})>{};
++  final order = <String>[];
++  String keyOf(MachineConnection m, String? ws) => '${m.profile.id}/${ws ?? '-'}';
++  void add(MachineConnection m, String? ws, [BoardItem? item]) {
++    final k = keyOf(m, ws);
++    final b = buckets.putIfAbsent(k, () {
++      order.add(k);
++      return (machine: m, workspaceId: ws, items: <BoardItem>[]);
++    });
++    if (item != null) b.items.add(item);
++  }
++
++  // Every space of every machine first, in herdr's order, so the stable sort
++  // below keeps that order between spaces equally urgent.
++  for (final m in machines) {
++    for (final w in m.snapshot.workspaces) {
++      add(m, w.id);
++    }
++  }
++  for (final item in layout.items) {
++    final m = switch (item) {
++      PaneItem(:final row) => row.machine,
++      SessionItem(:final session) => session.machine,
++    };
++    final ws = spaceOfItem(item);
++    add(m, ws != null && m.snapshot.workspace(ws) != null ? ws : null, item);
++  }
++
++  final sections = [
++    for (final k in order)
++      if (buckets[k] case final b?)
++        // An empty space is listed only where a session can start in it.
++        if (b.items.isNotEmpty || b.machine.isLive)
++          SpaceSection(
++            machine: b.machine,
++            workspace: b.workspaceId == null ? null : b.machine.snapshot.workspace(b.workspaceId!),
++            items: b.items,
++          ),
++  ];
++  int rank(SpaceSection s) {
++    final u = s.urgency;
++    return u == null ? boardOrder.length : boardOrder.indexOf(u);
++  }
++
++  final indexed = sections.indexed.toList()
++    ..sort((a, b) {
++      final byRank = rank(a.$2).compareTo(rank(b.$2));
++      return byRank != 0 ? byRank : a.$1.compareTo(b.$1);
++    });
++  return [for (final (_, s) in indexed) s];
++}
++
++/// A space's header: its name, its machine when there are several, how many
++/// agents it holds, a tap that folds it, and a `+` that starts an agent in it.
++class SpaceHeader extends AgentEntry {
++  const SpaceHeader(this.space, {required this.expanded, required this.showMachine});
++
++  final SpaceSection space;
++  final bool expanded;
++  final bool showMachine;
++
++  @override
++  Key get key => ValueKey('header/${space.key}');
++}
++
++/// The lines to list by space: each space's header, then its rows. The first
++/// waiting agent that can be answered ([BoardLayout.needsYou]) is the card in
++/// front ([AgentLine.front]); a folded space keeps its rows, closed, so that
++/// they animate away.
++List<AgentEntry> spaceEntries(
++  BoardLayout layout,
++  List<SpaceSection> spaces, {
++  Set<String> collapsed = const {},
++  bool showMachine = false,
++}) {
++  final first = layout.needsYou.firstOrNull;
++  final frontKey = first is PaneItem && !first.row.stale ? first.row.key : null;
++  return [
++    for (final space in spaces) ...[
++      SpaceHeader(space, expanded: !collapsed.contains(space.key), showMachine: showMachine),
++      for (final (i, item) in space.items.indexed)
++        switch (item) {
++          PaneItem(:final row) => AgentLine(
++            row,
++            open: !collapsed.contains(space.key),
++            last: i == space.items.length - 1,
++            front: row.key == frontKey,
++          ),
++          SessionItem(:final session) => SessionLine(
++            session,
++            open: !collapsed.contains(space.key),
++            last: i == space.items.length - 1,
++            where: sessionWhereOnBoard(session, showMachine: showMachine),
++          ),
++        },
++    ],
++  ];
++}
 diff --git a/app/lib/ui/features/agents/agents_screen.dart b/app/lib/ui/features/agents/agents_screen.dart
-index 50e53d1..661cad7 100644
+index 50e53d1..6427f49 100644
 --- a/app/lib/ui/features/agents/agents_screen.dart
 +++ b/app/lib/ui/features/agents/agents_screen.dart
-@@ -30,6 +30,7 @@ import '../../support/step_clock.dart';
+@@ -30,6 +30,8 @@ import '../../support/step_clock.dart';
  import '../../support/tap_guard.dart';
  import '../create/new_agent_session_screen.dart';
  import '../machines/machine_form_screen.dart';
++import '../create/management_sheets.dart' show startAgentInSpace;
 +import '../machines/machine_removal.dart' show showMachineMenu;
  import 'agent_card.dart';
  import 'agent_navigation.dart' show opensAsChat;
  import 'agent_more_row.dart';
-@@ -1050,25 +1051,42 @@ class _ConnectionStrip extends StatelessWidget {
+@@ -84,6 +86,9 @@ class _AgentsScreenState extends State<AgentsScreen> with RestorationMixin {
+   // The rows the person has seen during this look, until they look afresh
+   // (the board shown again, the app resumed): the idle fold never takes one,
+   // so a row never slips into it under their eyes ([idleFoldFor]).
++  // e-ink: unused while home lists by space (no idle fold); kept so the patch
++  // stays small against upstream.
++  // ignore: unused_field
+   SeenRows _seen = {};
+   late final AppLifecycleListener _lifecycle;
+   bool? _reportedVisible;
+@@ -209,6 +214,13 @@ class _AgentsScreenState extends State<AgentsScreen> with RestorationMixin {
+ 
+   void _toggleIdle() => setState(() => _idleOpen = !_idleOpen);
+ 
++  /// e-ink: the spaces folded this app run.
++  final Set<String> _collapsedSpaces = {};
++
++  void _toggleSpace(String key) => setState(() {
++    if (!_collapsedSpaces.remove(key)) _collapsedSpaces.add(key);
++  });
++
+   /// Reads the branches of a machine with a board row in a repo that has
+   /// several open checkouts, once per machine for the app run
+   /// ([MachineConnection.loadBranchesOnce]), after the frame: the rows are
+@@ -348,12 +360,12 @@ class _AgentsScreenState extends State<AgentsScreen> with RestorationMixin {
+     _askBranches(layout);
+     _preloadChats(layout);
+     _warmNeedsYou(layout);
+-    final entries = boardEntries(
++    // e-ink: home lists agents by space, not by status (spaceLayout).
++    final entries = spaceEntries(
+       layout,
+-      collapsed: _collapsed,
+-      idleOpen: _idleOpen,
++      spaceLayout(layout, context.read<FleetRepository>().connections),
++      collapsed: _collapsedSpaces,
+       showMachine: overview.machineCount > 1,
+-      idleFold: idleFoldFor(layout, _seen),
+     );
+     _armGateWhenAnswersMove(entries);
+     final listed = _withFolding(entries, overview);
+@@ -465,6 +477,24 @@ class _AgentsScreenState extends State<AgentsScreen> with RestorationMixin {
+               itemCount: listed.length,
+               findChildIndexCallback: (key) => indexes[key],
+               itemBuilder: (context, i) => switch (listed[i]) {
++                final SpaceHeader h => SectionLabel(
++                  key: h.key,
++                  label: h.showMachine ? '${h.space.label} · ${h.space.machine.profile.label}' : h.space.label,
++                  count: h.space.items.isEmpty ? null : h.space.items.length,
++                  expanded: h.space.items.isEmpty ? null : h.expanded,
++                  onTap: h.space.items.isEmpty ? null : () => _toggleSpace(h.space.key),
++                  trailing: h.space.workspace == null
++                      ? null
++                      : CircleButton(
++                          icon: LucideIcons.plus,
++                          tooltip: 'New agent in ${h.space.label}',
++                          filled: false,
++                          size: CircleButton.compact,
++                          onPressed: h.space.machine.isLive
++                              ? () => unawaited(startAgentInSpace(context, h.space.machine, h.space.workspace!))
++                              : null,
++                        ),
++                ),
+                 final AgentHeader h => _SectionHeader(
+                   key: h.key,
+                   label: sectionLabel(h.status),
+@@ -1050,25 +1080,42 @@ class _ConnectionStrip extends StatelessWidget {
      // Retry. The words name the machine's multiplexer.
      final muxDown = t.muxDown;
      final mux = t.machine.profile.backend.label;
@@ -328,7 +563,7 @@ index 50e53d1..661cad7 100644
      );
    }
  }
-@@ -1152,6 +1170,10 @@ class _MachineHealth extends StatelessWidget {
+@@ -1152,6 +1199,10 @@ class _MachineHealth extends StatelessWidget {
                  style: Type.label.copyWith(color: ds.textSecondary, fontFeatures: Type.tabular),
                ),
              ),
@@ -339,6 +574,66 @@ index 50e53d1..661cad7 100644
            ],
          ),
        ),
+diff --git a/app/lib/ui/features/create/management_sheets.dart b/app/lib/ui/features/create/management_sheets.dart
+index b56375c..d1babbc 100644
+--- a/app/lib/ui/features/create/management_sheets.dart
++++ b/app/lib/ui/features/create/management_sheets.dart
+@@ -274,3 +274,55 @@ Future<void> showPaneActions(BuildContext context, MachineConnection machine, Pa
+     ],
+   );
+ }
++
++/// e-ink fork: the agents a space's `+` offers, and the command each types
++/// into the new tab. Fixed words, never the person's: nothing to quote.
++const spaceAgents = <({String label, String? command})>[
++  (label: 'Claude Code', command: 'claude'),
++  (label: 'Codex', command: 'codex'),
++  (label: 'omp', command: 'omp'),
++  (label: 'pi', command: 'pi'),
++  (label: 'Shell', command: null),
++];
++
++/// e-ink fork: home's per-space `+`. Asks which agent, opens a new tab in
++/// [workspace] (in the folder its first pane is in, [MachineActions.newTab]),
++/// types the agent's command there and opens the tab. The agent is a pane of
++/// that space, so the board lists it under it. (An agent session would get a
++/// space of its own: herdr-host places those, and it is upstream's.)
++Future<void> startAgentInSpace(BuildContext context, MachineConnection machine, Workspace workspace) {
++  final name = workspace.label.trim().isEmpty ? 'Space ${workspace.number}' : workspace.label.trim();
++  final toaster = Toaster.of(context);
++  final navigator = Navigator.of(context);
++
++  Future<void> start(String? command) async {
++    final r = await MachineActions(machine).newTab(workspace);
++    if (r.error case final error?) return toaster.show(error, kind: ToastKind.failed);
++    final paneId = r.paneId;
++    if (paneId == null) return;
++    if (command != null) {
++      try {
++        await machine.api.sendLine(paneId, command);
++      } on Exception {
++        toaster.show('The tab opened, but $command didn’t start. Type it there.', kind: ToastKind.failed);
++      }
++    }
++    // The board's context when it is still there (it sits under the app's
++    // providers); the navigator's, which outlives it, otherwise.
++    // ignore: use_build_context_synchronously
++    await openAgent(context.mounted ? context : navigator.context, PaneAgent(machine.profile.id, paneId));
++  }
++
++  return showActionSheet(
++    context,
++    title: 'New agent in $name',
++    actions: [
++      for (final a in spaceAgents)
++        SheetAction(
++          label: a.label,
++          icon: a.command == null ? LucideIcons.squareTerminal : LucideIcons.bot,
++          onTap: () => unawaited(start(a.command)),
++        ),
++    ],
++  );
++}
 diff --git a/app/lib/ui/features/machines/machine_removal.dart b/app/lib/ui/features/machines/machine_removal.dart
 index 761cd1a..c7dae6c 100644
 --- a/app/lib/ui/features/machines/machine_removal.dart

@@ -1,0 +1,44 @@
+# manta-herdr
+
+[herdr mobile](https://github.com/tuan3w/herdr-mobile) built for the Supernote
+Manta (A5X2, Android 11 "Chauvet", e-ink), to sideload.
+
+It is upstream pinned at a release tag, plus `patches/eink.patch`:
+
+- **Paper only, greyscale.** The light palette is replaced with black on white,
+  dark hairlines, and status as grey steps (the app already marks status by
+  shape). The terminal's ANSI colours become near-black greys. The dark theme
+  and dark terminal are off.
+- **No motion.** Reduced motion is forced on; page fades are cut to zero.
+- **No smooth text.** Streaming text shows in whole lumps by default (Settings
+  can still turn it on), which means fewer partial e-ink refreshes.
+- **No in-app updates.** Upstream APKs are signed with another key and would not
+  install over this one. Update by rebuilding.
+- App label: "herdr manta".
+
+The version is kept at the upstream release (`TAG` in `build.sh`). Hosts
+download `herdr-host` for the app's version from upstream's GitHub release, so
+an app version with no upstream release would break agent sessions.
+
+## Build
+
+Needs Flutter 3.47.6 in `~/.cache/flutter-3.47.6` and the Android SDK in
+`~/Android/Sdk`. `signing/` (git-ignored) holds the release keystore. Keep it:
+an APK signed with a different key cannot update an installed one.
+
+```bash
+./build.sh            # -> dist/herdr-manta-<version>.apk
+./build.sh install    # also adb install -r to the connected Supernote
+```
+
+To move to a newer upstream release: `TAG=v0.1.83 ./build.sh`. If the patch no
+longer applies, fix it in `upstream/` and save it again with
+`git -C upstream diff > patches/eink.patch`.
+
+## Sideload
+
+1. On the Manta: Settings > Security & Privacy > Sideloading on.
+2. Connect it over USB and check that `adb devices` lists it.
+3. `./build.sh install`, or `adb install -r dist/herdr-manta-*.apk`.
+
+Then add your machines in the app as usual (SSH to each, herdr running).

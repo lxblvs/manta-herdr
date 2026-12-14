@@ -55,5 +55,9 @@ filter applies to the emulator window, not to screenshots). To test with real
 agents, add this PC as a machine in the app at host `10.0.2.2` (the emulator's
 address for its host), or at its LAN IP.
 
+The emulator draws in software (`-gpu swiftshader_indirect`). With the host
+GPU (NVIDIA under COSMIC/Wayland), minimising its window crashed the desktop
+session. `GPU=host ./dev.sh` brings the host GPU back if you want to retry it.
+
 The emulator shows layout, contrast and greys. It cannot show e-ink refresh,
 ghosting or flicker; judge those on the Manta.

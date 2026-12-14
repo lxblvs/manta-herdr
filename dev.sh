@@ -30,7 +30,10 @@ fi
 
 if [ -z "$(serial)" ]; then
   # -no-snapshot-save keeps each boot clean; drop it to keep app state.
-  nohup emulator -avd manta -no-snapshot-save -no-boot-anim -gpu host >/tmp/manta-emulator.log 2>&1 &
+  # Software GL by default: with -gpu host (NVIDIA, COSMIC on Wayland),
+  # minimising the emulator window took the whole desktop session down.
+  # GPU=host ./dev.sh to try the host GPU again.
+  nohup emulator -avd manta -no-snapshot-save -no-boot-anim -gpu "${GPU:-swiftshader_indirect}" >/tmp/manta-emulator.log 2>&1 &
   echo "emulator pid $!; log /tmp/manta-emulator.log"
   until [ -n "$(serial)" ]; do sleep 1; done
 fi

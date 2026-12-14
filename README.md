@@ -12,6 +12,9 @@ It is upstream pinned at a release tag, plus `patches/eink.patch`:
 - **No motion.** Reduced motion is forced on; page fades are cut to zero.
 - **No smooth text.** Streaming text shows in whole lumps by default (Settings
   can still turn it on), which means fewer partial e-ink refreshes.
+- **Fix a machine from home.** When a machine will not connect, tapping its
+  strip on home opens Machines, and its ⋯ offers Edit, Disable and Remove
+  there and then. The Machines chip gets a chevron so it reads as a button.
 - **No in-app updates.** Upstream APKs are signed with another key and would not
   install over this one. Update by rebuilding.
 - App label: "herdr manta".

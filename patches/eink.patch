@@ -260,3 +260,172 @@ index b37c3d1..7c67790 100644
    );
  
    /// Ink: cool near-black with a surface ladder.
+diff --git a/app/lib/ui/features/agents/agents_screen.dart b/app/lib/ui/features/agents/agents_screen.dart
+index 50e53d1..661cad7 100644
+--- a/app/lib/ui/features/agents/agents_screen.dart
++++ b/app/lib/ui/features/agents/agents_screen.dart
+@@ -30,6 +30,7 @@ import '../../support/step_clock.dart';
+ import '../../support/tap_guard.dart';
+ import '../create/new_agent_session_screen.dart';
+ import '../machines/machine_form_screen.dart';
++import '../machines/machine_removal.dart' show showMachineMenu;
+ import 'agent_card.dart';
+ import 'agent_navigation.dart' show opensAsChat;
+ import 'agent_more_row.dart';
+@@ -1050,25 +1051,42 @@ class _ConnectionStrip extends StatelessWidget {
+     // Retry. The words name the machine's multiplexer.
+     final muxDown = t.muxDown;
+     final mux = t.machine.profile.backend.label;
++    final action = switch ((t.approvalUrl, muxDown)) {
++      // A sign-in link is the loudest thing on the strip: it waits for a
++      // person now, so it wins over a Start that a stale muxDown may still
++      // show (the banner arrives while a retry is in flight).
++      (final String url, _) => ApprovalButton(url: url),
++      (null, true) => StartMuxButton(machine: t.machine),
++      (null, false) => AppButton(
++        label: 'Retry',
++        compact: true,
++        kind: AppButtonKind.secondary,
++        onPressed: t.machine.retry,
++      ),
++    };
++    // e-ink: the strip is where a machine that will not connect shows, so it
++    // also offers the way to fix it: a tap opens Machines (the full error),
++    // the ⋯ opens Edit, Disable and Remove right here.
+     return StatusStrip(
+       key: ValueKey(t.machine.profile.id),
+       color: t.state.color(ds),
+       leading: LinkDot(state: t.state),
+       title: t.label,
+       detail: muxDown ? '$mux isn’t running' : t.state.label,
+-      action: switch ((t.approvalUrl, muxDown)) {
+-        // A sign-in link is the loudest thing on the strip: it waits for a
+-        // person now, so it wins over a Start that a stale muxDown may still
+-        // show (the banner arrives while a retry is in flight).
+-        (final String url, _) => ApprovalButton(url: url),
+-        (null, true) => StartMuxButton(machine: t.machine),
+-        (null, false) => AppButton(
+-          label: 'Retry',
+-          compact: true,
+-          kind: AppButtonKind.secondary,
+-          onPressed: t.machine.retry,
+-        ),
+-      },
++      onTap: onShowMachines,
++      action: Row(
++        mainAxisSize: MainAxisSize.min,
++        children: [
++          action,
++          CircleButton(
++            icon: LucideIcons.ellipsis,
++            tooltip: 'More options for ${t.label}',
++            filled: false,
++            size: CircleButton.compact,
++            onPressed: () => showMachineMenu(context, t.machine.profile),
++          ),
++        ],
++      ),
+     );
+   }
+ }
+@@ -1152,6 +1170,10 @@ class _MachineHealth extends StatelessWidget {
+                 style: Type.label.copyWith(color: ds.textSecondary, fontFeatures: Type.tabular),
+               ),
+             ),
++            // e-ink: says the chip opens something (Machines); unmarked it read
++            // as plain status and the way to edit or remove a machine was lost.
++            const SizedBox(width: Gap.xs),
++            Icon(LucideIcons.chevronRight, size: IconSize.inline, color: ds.textSecondary),
+           ],
+         ),
+       ),
+diff --git a/app/lib/ui/features/machines/machine_removal.dart b/app/lib/ui/features/machines/machine_removal.dart
+index 761cd1a..c7dae6c 100644
+--- a/app/lib/ui/features/machines/machine_removal.dart
++++ b/app/lib/ui/features/machines/machine_removal.dart
+@@ -1,4 +1,5 @@
+ import 'package:flutter/widgets.dart';
++import 'package:lucide_icons_flutter/lucide_icons.dart';
+ import 'package:provider/provider.dart';
+ 
+ import '../../../data/models/machine_profile.dart';
+@@ -8,6 +9,8 @@ import '../../../data/services/ssh_transport.dart' show hostKeyChangedMessage;
+ 
+ import 'package:herdr_mobile/ui/core/kit.dart';
+ 
++import 'machine_form_screen.dart';
++
+ /// Whether [machine] refused to connect because its host key is not the one
+ /// that was trusted. The app never replaces a trusted key, so trying again
+ /// fails the same way: the way out is to remove the machine and add it again
+@@ -32,3 +35,32 @@ Future<bool> confirmRemoveMachine(BuildContext context, MachineProfile machine)
+   if (ok) await repo.remove(machine.id);
+   return ok;
+ }
++
++/// A machine's menu: Edit, Disable or Enable, Remove. Shared by its row on
++/// Machines and by home's connection strip, so a machine that will not connect
++/// can be fixed or removed from where its trouble is shown.
++void showMachineMenu(BuildContext context, MachineProfile p) {
++  final repo = context.read<MachineRepository>();
++  showActionSheet(
++    context,
++    title: p.label,
++    actions: [
++      SheetAction(
++        label: 'Edit',
++        icon: LucideIcons.pencil,
++        onTap: () => openMachineForm(context, existing: p),
++      ),
++      SheetAction(
++        label: p.enabled ? 'Disable' : 'Enable',
++        icon: p.enabled ? LucideIcons.powerOff : LucideIcons.power,
++        onTap: () => repo.save(p.copyWith(enabled: !p.enabled)),
++      ),
++      SheetAction(
++        label: 'Remove',
++        icon: LucideIcons.trash2,
++        destructive: true,
++        onTap: () => confirmRemoveMachine(context, p),
++      ),
++    ],
++  );
++}
+diff --git a/app/lib/ui/features/machines/machines_screen.dart b/app/lib/ui/features/machines/machines_screen.dart
+index cbf9311..98e6221 100644
+--- a/app/lib/ui/features/machines/machines_screen.dart
++++ b/app/lib/ui/features/machines/machines_screen.dart
+@@ -106,32 +106,7 @@ class _MachineRow extends StatelessWidget {
+   void _open(BuildContext context) =>
+       Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => MachineScreen(machine: machine)));
+ 
+-  void _menu(BuildContext context) {
+-    final repo = context.read<MachineRepository>();
+-    final p = machine.profile;
+-    showActionSheet(
+-      context,
+-      title: p.label,
+-      actions: [
+-        SheetAction(
+-          label: 'Edit',
+-          icon: LucideIcons.pencil,
+-          onTap: () => openMachineForm(context, existing: p),
+-        ),
+-        SheetAction(
+-          label: p.enabled ? 'Disable' : 'Enable',
+-          icon: p.enabled ? LucideIcons.powerOff : LucideIcons.power,
+-          onTap: () => repo.save(p.copyWith(enabled: !p.enabled)),
+-        ),
+-        SheetAction(
+-          label: 'Remove',
+-          icon: LucideIcons.trash2,
+-          destructive: true,
+-          onTap: () => confirmRemoveMachine(context, p),
+-        ),
+-      ],
+-    );
+-  }
++  void _menu(BuildContext context) => showMachineMenu(context, machine.profile);
+ 
+   @override
+   Widget build(BuildContext context) =>

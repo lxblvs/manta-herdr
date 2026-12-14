@@ -42,3 +42,15 @@ longer applies, fix it in `upstream/` and save it again with
 3. `./build.sh install`, or `adb install -r dist/herdr-manta-*.apk`.
 
 Then add your machines in the app as usual (SSH to each, herdr running).
+
+## Try it on this PC first
+
+`./dev.sh` boots the `manta` emulator (Android 11, no Google services,
+1920x2560, greyscale display) and runs the patched app with hot reload.
+`./dev.sh shot` saves a screenshot to `dist/shots/` (in colour: the greyscale
+filter applies to the emulator window, not to screenshots). To test with real
+agents, add this PC as a machine in the app at host `10.0.2.2` (the emulator's
+address for its host), or at its LAN IP.
+
+The emulator shows layout, contrast and greys. It cannot show e-ink refresh,
+ghosting or flicker; judge those on the Manta.

@@ -8,7 +8,7 @@
 #
 # In flutter run: r = hot reload, R = hot restart, q = quit. Edit the code in
 # upstream/app; when happy, save the patch:
-#   git -C upstream diff > patches/eink.patch
+#   git -C upstream add -N app && git -C upstream diff > patches/eink.patch
 #
 # What this does NOT show: e-ink refresh, ghosting and the panel's slowness.
 # Greyscale and no-animation can be judged here; flicker only on the device.
@@ -16,7 +16,8 @@ set -euo pipefail
 cd "$(dirname "$0")"
 export ANDROID_HOME="${ANDROID_HOME:-$HOME/Android/Sdk}"
 export JAVA_HOME="${JAVA_HOME:-$HOME/.cache/jdk-17}"
-export PATH="$HOME/.cache/flutter-3.47.6/bin:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
+FLUTTER_BIN="${FLUTTER_BIN:-$HOME/.cache/flutter-3.47.6/bin}"
+export PATH="$FLUTTER_BIN:$ANDROID_HOME/platform-tools:$ANDROID_HOME/emulator:$PATH"
 
 serial() { adb devices | awk '/^emulator-/{print $1; exit}'; }
 
